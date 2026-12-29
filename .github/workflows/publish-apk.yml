@@ -8,6 +8,7 @@ on:
     paths:
       - "apk-distribution/app-debug.apk"
       - "apk-distribution/app-debug.apk.sha256"
+      - ".github/workflows/publish-apk.yml"
   workflow_dispatch:
 
 permissions:
@@ -25,7 +26,88 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate existing APK and SHA-256 checksum
+      - name: Check for pre-compiled APK
+        id: check_apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "$APK_PATH" ] && [ -s "$APK_PATH" ]; then
+            if [ -f "$SHA_PATH" ] && [ -s "$SHA_PATH" ]; then
+              if (cd apk-distribution && sha256sum -c app-debug.apk.sha256) && unzip -tq "$APK_PATH"; then
+                echo "ready=true" >> "$GITHUB_OUTPUT"
+                echo "source=precompiled" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            elif unzip -tq "$APK_PATH"; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              echo "source=precompiled_no_sha" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+          echo "source=build_fallback" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 21 (when APK was omitted by GitHub Sync)
+        if: steps.check_apk.outputs.ready != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK (when APK was omitted by GitHub Sync)
+        if: steps.check_apk.outputs.ready != 'true'
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle 9.3.1 (when wrapper jar is missing)
+        if: steps.check_apk.outputs.ready != 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Build genuine debug APK fallback
+        if: steps.check_apk.outputs.ready != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Restore the project debug keystore if synced, otherwise generate a runner-only debug keystore
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -alias androiddebugkey \
+                -storepass android \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+          # Accept SDK licenses so Gradle can resolve compileSdk 37 automatically
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
+          if [ -x ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            ./gradlew :app:assembleDebug --no-daemon
+          else
+            gradle :app:assembleDebug --no-daemon
+          fi
+
+          BUILT_APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$BUILT_APK" ] || [ ! -s "$BUILT_APK" ]; then
+            echo "::error::Compiled APK not found at $BUILT_APK"
+            exit 1
+          fi
+
+          mkdir -p apk-distribution
+          cp "$BUILT_APK" "$APK_PATH"
+          BUILT_SHA="$(sha256sum "$APK_PATH" | awk '{print $1}')"
+          printf '%s  app-debug.apk\n' "$BUILT_SHA" > "$SHA_PATH"
+
+      - name: Validate APK and SHA-256 checksum
         id: validate
         shell: bash
         run: |
@@ -36,15 +118,12 @@ jobs:
             exit 1
           fi
 
-          if [ ! -f "$SHA_PATH" ] || [ ! -s "$SHA_PATH" ]; then
-            echo "::error::Checksum file is missing or empty at $SHA_PATH"
-            exit 1
+          if [ -f "$SHA_PATH" ] && [ -s "$SHA_PATH" ]; then
+            (
+              cd apk-distribution
+              sha256sum -c app-debug.apk.sha256
+            )
           fi
-
-          (
-            cd apk-distribution
-            sha256sum -c app-debug.apk.sha256
-          )
 
           unzip -tq "$APK_PATH"
 
@@ -66,12 +145,14 @@ jobs:
           RELEASE_TITLE="Debug APK Build ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
           APK_SHA256="${{ steps.validate.outputs.sha256 }}"
           APK_SIZE="${{ steps.validate.outputs.size }}"
+          APK_SOURCE="${{ steps.check_apk.outputs.source }}"
 
           gh release create "$TAG" "$APK_PATH#$ASSET_NAME" \
             --title "$RELEASE_TITLE" \
-            --notes "Pre-compiled Android debug APK built in Google AI Studio.
+            --notes "Android debug APK for Moto Simulador Pro.
 
           - **Asset:** \`$ASSET_NAME\`
+          - **Source:** \`$APK_SOURCE\`
           - **Size:** $APK_SIZE
           - **SHA-256:** \`$APK_SHA256\`" \
             --latest
@@ -90,6 +171,7 @@ jobs:
             echo "## GitHub Release Published"
             echo ""
             echo "- **Release Tag:** \`${{ steps.release.outputs.tag }}\`"
+            echo "- **APK Source:** \`${{ steps.check_apk.outputs.source }}\`"
             echo "- **APK Asset:** \`$ASSET_NAME\`"
             echo "- **APK Size:** ${{ steps.validate.outputs.size }} (${{ steps.validate.outputs.bytes }} bytes)"
             echo "- **SHA-256:** \`${{ steps.validate.outputs.sha256 }}\`"
