@@ -1,0 +1,229 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHex(color) {
+      return color is string && color.size() == 7 && color.matches('^#[0-9A-Fa-f]{6}$');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+        data.quetzales is int && data.quetzales >= 0 && data.quetzales <= 10000000 &&
+        data.totalKm is number && data.totalKm >= 0 && data.totalKm <= 1000000 &&
+        data.xp is int && data.xp >= 0 && data.xp <= 10000000 &&
+        data.missionsCompleted is int && data.missionsCompleted >= 0 && data.missionsCompleted <= 100000 &&
+        data.selectedBikeId is string && data.selectedBikeId.size() >= 1 && data.selectedBikeId.size() <= 40 &&
+        data.selectedOutfitId is string && data.selectedOutfitId.size() >= 1 && data.selectedOutfitId.size() <= 40 &&
+        data.selectedDeptId is string && data.selectedDeptId.size() >= 1 && data.selectedDeptId.size() <= 40 &&
+        data.ownedBikeIds is list && data.ownedBikeIds.size() >= 1 && data.ownedBikeIds.size() <= 20 &&
+        data.ownedBikeIds[0] is string &&
+        data.lodQuality in ['LOW', 'MEDIUM', 'HIGH'] &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBikeState(data, userId, bikeId) {
+      return data.userId is string && data.userId == userId &&
+        data.bikeId is string && data.bikeId == bikeId &&
+        isValidHex(data.paintHex) &&
+        isValidHex(data.wheelHex) &&
+        data.exhaustStyle in ['STOCK', 'SPORT', 'TITANIUM'] &&
+        data.conditionPct is int && data.conditionPct >= 0 && data.conditionPct <= 100 &&
+        data.fuelPct is int && data.fuelPct >= 0 && data.fuelPct <= 100 &&
+        data.engineLvl is int && data.engineLvl >= 1 && data.engineLvl <= 5 &&
+        data.brakesLvl is int && data.brakesLvl >= 1 && data.brakesLvl <= 5 &&
+        data.suspensionLvl is int && data.suspensionLvl >= 1 && data.suspensionLvl <= 5 &&
+        data.tiresLvl is int && data.tiresLvl >= 1 && data.tiresLvl <= 5 &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRoom(data) {
+      return data.hostUserId is string && data.hostUserId.size() >= 1 && data.hostUserId.size() <= 128 &&
+        data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 40 &&
+        data.roomName is string && data.roomName.size() >= 2 && data.roomName.size() <= 48 &&
+        data.departmentId is string && data.departmentId.size() >= 1 && data.departmentId.size() <= 40 &&
+        data.gameMode in ['OPEN_WORLD', 'RACE', 'FREE_ROAM', 'INTERDEPT'] &&
+        data.weather in ['CLEAR', 'FOG', 'RAIN', 'STORM'] &&
+        data.status in ['OPEN', 'RACING', 'CLOSED'] &&
+        data.maxPlayers is int && data.maxPlayers >= 2 && data.maxPlayers <= 12 &&
+        data.playerCount is int && data.playerCount >= 1 && data.playerCount <= data.maxPlayers &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRider(data, roomId, riderId) {
+      return data.roomId is string && data.roomId == roomId &&
+        data.userId is string && data.userId == riderId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+        data.bikeId is string && data.bikeId.size() >= 1 && data.bikeId.size() <= 40 &&
+        isValidHex(data.paintHex) &&
+        data.departmentId is string && data.departmentId.size() >= 1 && data.departmentId.size() <= 40 &&
+        data.speedKmh is number && data.speedKmh >= 0 && data.speedKmh <= 450 &&
+        data.posX is number && data.posX >= -50000 && data.posX <= 50000 &&
+        data.posZ is number && data.posZ >= -50000 && data.posZ <= 50000 &&
+        data.headingDeg is number && data.headingDeg >= -360 && data.headingDeg <= 720 &&
+        data.mounted is bool &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 1. User Profiles (private per user, no PII emails stored)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'quetzales', 'totalKm', 'xp',
+          'missionsCompleted', 'selectedBikeId', 'selectedOutfitId',
+          'selectedDeptId', 'ownedBikeIds', 'lodQuality', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'quetzales', 'totalKm', 'xp',
+          'missionsCompleted', 'selectedBikeId', 'selectedOutfitId',
+          'selectedDeptId', 'ownedBikeIds', 'lodQuality', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'quetzales', 'totalKm', 'xp', 'missionsCompleted',
+          'selectedBikeId', 'selectedOutfitId', 'selectedDeptId',
+          'ownedBikeIds', 'lodQuality', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // 2. Per-user customized motorcycles
+      match /bikes/{bikeId} {
+        allow get: if isValidId(userId) && isValidId(bikeId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isValidId(userId) && isValidId(bikeId) &&
+          isOwner(userId) &&
+          incoming().keys().hasAll([
+            'userId', 'bikeId', 'paintHex', 'wheelHex', 'exhaustStyle',
+            'conditionPct', 'fuelPct', 'engineLvl', 'brakesLvl',
+            'suspensionLvl', 'tiresLvl', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'bikeId', 'paintHex', 'wheelHex', 'exhaustStyle',
+            'conditionPct', 'fuelPct', 'engineLvl', 'brakesLvl',
+            'suspensionLvl', 'tiresLvl', 'updatedAt'
+          ]) &&
+          isValidBikeState(incoming(), userId, bikeId);
+
+        allow update: if isValidId(userId) && isValidId(bikeId) &&
+          isOwner(userId) &&
+          isValidBikeState(incoming(), userId, bikeId) &&
+          incoming().userId == existing().userId &&
+          incoming().bikeId == existing().bikeId &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'paintHex', 'wheelHex', 'exhaustStyle', 'conditionPct',
+            'fuelPct', 'engineLvl', 'brakesLvl', 'suspensionLvl', 'tiresLvl', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(bikeId) && isOwner(userId);
+      }
+    }
+
+    // 3. Shared Authenticated Multiplayer Rideout Rooms
+    match /multiplayer_rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn() && resource.data.status in ['OPEN', 'RACING'];
+
+      allow create: if isSignedIn() &&
+        isValidId(roomId) &&
+        incoming().hostUserId == request.auth.uid &&
+        incoming().status == 'OPEN' &&
+        incoming().keys().hasAll([
+          'hostUserId', 'hostName', 'roomName', 'departmentId', 'gameMode',
+          'weather', 'status', 'maxPlayers', 'playerCount', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'hostUserId', 'hostName', 'roomName', 'departmentId', 'gameMode',
+          'weather', 'status', 'maxPlayers', 'playerCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidRoom(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(roomId) &&
+        isValidRoom(incoming()) &&
+        existing().status != 'CLOSED' &&
+        incoming().hostUserId == existing().hostUserId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          // Host controls room settings/status
+          (request.auth.uid == existing().hostUserId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'roomName', 'departmentId', 'gameMode', 'weather', 'status', 'playerCount', 'updatedAt'
+            ])) ||
+          // Any signed-in rider may update playerCount when joining/leaving
+          incoming().diff(existing()).affectedKeys().hasOnly(['playerCount', 'updatedAt'])
+        );
+
+      allow delete: if isSignedIn() && isValidId(roomId) && request.auth.uid == existing().hostUserId;
+
+      // 4. Live Riders inside a Room (each user owns their own telemetry document)
+      match /riders/{riderId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(riderId);
+        allow list: if isSignedIn() && resource.data.roomId == roomId;
+
+        allow create: if isValidId(roomId) && isValidId(riderId) &&
+          isOwner(riderId) &&
+          incoming().keys().hasAll([
+            'roomId', 'userId', 'displayName', 'bikeId', 'paintHex',
+            'departmentId', 'speedKmh', 'posX', 'posZ', 'headingDeg', 'mounted', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'roomId', 'userId', 'displayName', 'bikeId', 'paintHex',
+            'departmentId', 'speedKmh', 'posX', 'posZ', 'headingDeg', 'mounted', 'updatedAt'
+          ]) &&
+          isValidRider(incoming(), roomId, riderId) &&
+          exists(/databases/$(database)/documents/multiplayer_rooms/$(roomId));
+
+        allow update: if isValidId(roomId) && isValidId(riderId) &&
+          isOwner(riderId) &&
+          isValidRider(incoming(), roomId, riderId) &&
+          incoming().roomId == existing().roomId &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'bikeId', 'paintHex', 'departmentId',
+            'speedKmh', 'posX', 'posZ', 'headingDeg', 'mounted', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(roomId) && isValidId(riderId) && isOwner(riderId);
+      }
+    }
+  }
+}

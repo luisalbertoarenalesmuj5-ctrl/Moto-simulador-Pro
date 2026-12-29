@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Moto Simulador Pro</string>
+    <string name="auth_title">Moto Simulador Pro</string>
+    <string name="auth_subtitle">Guatemala 3D · Mundo Abierto</string>
+    <string name="auth_sign_in_google">Continuar con Google</string>
+    <string name="auth_disclaimer">Tu garaje, motos personalizadas, misiones y salas multijugador se sincronizan con tu cuenta de Google.</string>
+    <string name="nav_home">Inicio</string>
+    <string name="nav_map">Mapa GT</string>
+    <string name="nav_garage">Garaje</string>
+    <string name="nav_online">Online</string>
+    <string name="nav_drive">Conducir</string>
+    <string name="cd_app_logo">Emblema Moto Simulador Pro Guatemala</string>
+    <string name="cd_hero_banner">Volcán de Fuego y carretera de montaña en Guatemala</string>
+    <string name="cd_back">Volver</string>
+    <string name="cd_resources">Recursos y licencias 3D</string>
+</resources>

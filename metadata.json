@@ -1,0 +1,6 @@
+{
+  "name": "Moto Simulador Pro",
+  "description": "Simulador 3D de motocicletas en mundo abierto por los 22 departamentos de Guatemala, con volcanes, rutas reales, garaje, clima dinamico y multijugador online.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,154 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil de jugador, economia en Quetzales, progreso y preferencias graficas LOD.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID autenticado del jugador." },
+        "displayName": { "type": "string", "description": "Nombre de piloto visible." },
+        "quetzales": { "type": "integer", "description": "Moneda del juego para comprar, reparar y mejorar motos." },
+        "totalKm": { "type": "number", "description": "Kilometros totales recorridos en Guatemala." },
+        "xp": { "type": "integer", "description": "Puntos de experiencia." },
+        "missionsCompleted": { "type": "integer", "description": "Misiones y carreras completadas." },
+        "selectedBikeId": { "type": "string", "description": "Motocicleta activa." },
+        "selectedOutfitId": { "type": "string", "description": "Vestimenta activa del conductor." },
+        "selectedDeptId": { "type": "string", "description": "Ultimo departamento visitado." },
+        "ownedBikeIds": { "type": "array", "description": "IDs de motocicletas desbloqueadas." },
+        "lodQuality": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH"], "description": "Nivel de detalle grafico." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creacion mediante FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Actualizacion mediante FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "quetzales",
+        "totalKm",
+        "xp",
+        "missionsCompleted",
+        "selectedBikeId",
+        "selectedOutfitId",
+        "selectedDeptId",
+        "ownedBikeIds",
+        "lodQuality",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserBikeState": {
+      "title": "UserBikeState",
+      "description": "Personalizacion, desgaste y mejoras por motocicleta.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID propietario." },
+        "bikeId": { "type": "string", "description": "Identificador de catalogo de la moto." },
+        "paintHex": { "type": "string", "description": "Color principal en formato #RRGGBB." },
+        "wheelHex": { "type": "string", "description": "Color de rines en formato #RRGGBB." },
+        "exhaustStyle": { "type": "string", "enum": ["STOCK", "SPORT", "TITANIUM"] },
+        "conditionPct": { "type": "integer", "description": "Estado mecanico 0..100." },
+        "fuelPct": { "type": "integer", "description": "Combustible 0..100." },
+        "engineLvl": { "type": "integer", "description": "Nivel de motor 1..5." },
+        "brakesLvl": { "type": "integer", "description": "Nivel de frenos 1..5." },
+        "suspensionLvl": { "type": "integer", "description": "Nivel de suspension 1..5." },
+        "tiresLvl": { "type": "integer", "description": "Nivel de neumaticos 1..5." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "bikeId",
+        "paintHex",
+        "wheelHex",
+        "exhaustStyle",
+        "conditionPct",
+        "fuelPct",
+        "engineLvl",
+        "brakesLvl",
+        "suspensionLvl",
+        "tiresLvl",
+        "updatedAt"
+      ]
+    },
+    "MultiplayerRoom": {
+      "title": "MultiplayerRoom",
+      "description": "Sala multijugador online de rodada o carrera en Guatemala.",
+      "type": "object",
+      "properties": {
+        "hostUserId": { "type": "string", "description": "UID anfitrion inmutable." },
+        "hostName": { "type": "string", "description": "Nombre del anfitrion." },
+        "roomName": { "type": "string", "description": "Nombre de la rodada." },
+        "departmentId": { "type": "string", "description": "Departamento anfitrion." },
+        "gameMode": { "type": "string", "enum": ["OPEN_WORLD", "RACE", "FREE_ROAM", "INTERDEPT"] },
+        "weather": { "type": "string", "enum": ["CLEAR", "FOG", "RAIN", "STORM"] },
+        "status": { "type": "string", "enum": ["OPEN", "RACING", "CLOSED"] },
+        "maxPlayers": { "type": "integer" },
+        "playerCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hostUserId",
+        "hostName",
+        "roomName",
+        "departmentId",
+        "gameMode",
+        "weather",
+        "status",
+        "maxPlayers",
+        "playerCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomRider": {
+      "title": "RoomRider",
+      "description": "Telemetria en vivo de un piloto dentro de una sala multijugador.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "bikeId": { "type": "string" },
+        "paintHex": { "type": "string" },
+        "departmentId": { "type": "string" },
+        "speedKmh": { "type": "number" },
+        "posX": { "type": "number" },
+        "posZ": { "type": "number" },
+        "headingDeg": { "type": "number" },
+        "mounted": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "roomId",
+        "userId",
+        "displayName",
+        "bikeId",
+        "paintHex",
+        "departmentId",
+        "speedKmh",
+        "posX",
+        "posZ",
+        "headingDeg",
+        "mounted",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Perfil privado y progreso del jugador."
+    },
+    "/users/{userId}/bikes/{bikeId}": {
+      "schema": { "$ref": "UserBikeState" },
+      "description": "Configuracion y mejoras por motocicleta del usuario."
+    },
+    "/multiplayer_rooms/{roomId}": {
+      "schema": { "$ref": "MultiplayerRoom" },
+      "description": "Salas publicas autenticadas de multijugador."
+    },
+    "/multiplayer_rooms/{roomId}/riders/{riderId}": {
+      "schema": { "$ref": "RoomRider" },
+      "description": "Pilotos activos y posicion en tiempo real dentro de la sala."
+    }
+  }
+}
