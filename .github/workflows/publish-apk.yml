@@ -158,15 +158,86 @@ jobs:
 
       - name: Build genuine debug APK fallback
         if: steps.check_apk.outputs.ready != 'true'
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         shell: bash
         run: |
           set -euo pipefail
 
-          # Restore the project debug keystore if synced, otherwise generate a runner-only debug keystore
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+          echo "=== Runner Diagnostics ==="
+          java -version 2>&1 || true
+          echo "ANDROID_HOME=${ANDROID_HOME:-<unset>}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-<unset>}"
+          nproc || true
+          free -h || true
+          df -h . || true
+          echo "google-services.json in repo: $([ -f app/google-services.json ] && echo yes || echo no)"
+          echo "GOOGLE_SERVICES_JSON secret set: $([ -n "${GOOGLE_SERVICES_JSON:-}" ] && echo yes || echo no)"
+          echo "gradle-wrapper.jar in repo: $([ -f gradle/wrapper/gradle-wrapper.jar ] && echo yes || echo no)"
+          echo "debug.keystore.base64 in repo: $([ -f debug.keystore.base64 ] && echo yes || echo no)"
+          echo "DEBUG_KEYSTORE_BASE64 secret set: $([ -n "${DEBUG_KEYSTORE_BASE64:-}" ] && echo yes || echo no)"
+          echo "Drawables count: $(ls -1 app/src/main/res/drawable 2>/dev/null | wc -l)"
+          echo "Fonts count: $(ls -1 app/src/main/res/font 2>/dev/null | wc -l)"
+          echo "=========================="
+
+          # Restore app/google-services.json from GitHub Secret when omitted by GitHub Sync.
+          # Required at compile time because AuthScreen.kt references R.string.default_web_client_id.
+          if [ ! -f app/google-services.json ] || [ ! -s app/google-services.json ]; then
+            if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+              TRIMMED_GS="$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed 's/^[[:space:]]*//')"
+              if [[ "$TRIMMED_GS" == \{* ]]; then
+                printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              else
+                printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n' | base64 -d > app/google-services.json
+              fi
+              if python3 -m json.tool app/google-services.json >/dev/null 2>&1; then
+                echo "Restored valid app/google-services.json from GOOGLE_SERVICES_JSON secret."
+              else
+                rm -f app/google-services.json
+                echo "::error::GOOGLE_SERVICES_JSON secret is not valid JSON (or valid base64-encoded JSON)."
+                exit 1
+              fi
             else
+              echo "::error::Missing app/google-services.json (omitted by GitHub Sync). Add it as the GOOGLE_SERVICES_JSON repository secret (or upload app/google-services.json / apk-distribution/app-debug.apk directly) so R.string.default_web_client_id is generated during compilation."
+              {
+                echo "## Missing Required File: \`app/google-services.json\`"
+                echo ""
+                echo "Google AI Studio GitHub Sync omitted \`app/google-services.json\`. Without it, the \`google-services\` Gradle plugin cannot generate \`R.string.default_web_client_id\`, which is required by \`AuthScreen.kt\`."
+                echo ""
+                echo "### How to fix (choose one)"
+                echo "1. **Recommended (automatic CI builds):** Add the full contents of \`app/google-services.json\` (raw JSON or base64) in **GitHub → Settings → Secrets and variables → Actions → New repository secret** named \`GOOGLE_SERVICES_JSON\` (and optionally \`DEBUG_KEYSTORE_BASE64\` so Google Sign-In SHA-1 matches Firebase), then re-run this workflow."
+                echo "2. **Fastest (no secrets):** Upload the pre-compiled \`apk-distribution/app-debug.apk\` directly to a GitHub Release in this repository."
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          fi
+
+          # Restore debug.keystore from repo or GitHub Secret (matching Firebase SHA-1),
+          # otherwise generate a runner-only debug keystore.
+          if [ ! -f debug.keystore ]; then
+            if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+              if printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > debug.keystore 2>/dev/null \
+                && keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+                echo "Restored valid debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
+              else
+                echo "::warning::DEBUG_KEYSTORE_BASE64 secret could not be decoded into a valid debug keystore; checking repo file or generating a runner-only keystore."
+                rm -f debug.keystore
+              fi
+            fi
+
+            if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
+              if tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore 2>/dev/null \
+                && keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+                echo "Restored valid debug.keystore from debug.keystore.base64."
+              else
+                echo "::warning::debug.keystore.base64 could not be decoded into a valid keystore; generating a runner-only debug keystore."
+                rm -f debug.keystore
+              fi
+            fi
+
+            if [ ! -f debug.keystore ]; then
+              echo "::warning::Generating a runner-only debug.keystore. Google Sign-In may fail on device unless its SHA-1 is registered in Firebase (or provide DEBUG_KEYSTORE_BASE64 secret)."
               keytool -genkeypair -v \
                 -keystore debug.keystore \
                 -alias androiddebugkey \
@@ -183,12 +254,13 @@ jobs:
             chmod +x ./gradlew
           fi
 
+          BUILD_LOG="/tmp/gradle-build.log"
           if [ -x ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             echo "Building with project Gradle wrapper..."
-            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+            ./gradlew :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee "$BUILD_LOG"
           else
             echo "Wrapper jar missing; building with installed Gradle 9.3.1..."
-            gradle :app:assembleDebug --no-daemon --stacktrace
+            gradle :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee "$BUILD_LOG"
           fi
 
           BUILT_APK="app/build/outputs/apk/debug/app-debug.apk"
@@ -201,6 +273,35 @@ jobs:
           cp "$BUILT_APK" "$APK_PATH"
           BUILT_SHA="$(sha256sum "$APK_PATH" | awk '{print $1}')"
           printf '%s  app-debug.apk\n' "$BUILT_SHA" > "$SHA_PATH"
+
+      - name: Write failure diagnostics
+        if: failure() && steps.check_apk.outputs.ready != 'true'
+        shell: bash
+        run: |
+          {
+            echo "## Build Failure Diagnostics"
+            echo ""
+            echo "- **google-services.json:** $([ -f app/google-services.json ] && echo present || echo missing)"
+            echo "- **gradle-wrapper.jar:** $([ -f gradle/wrapper/gradle-wrapper.jar ] && echo present || echo missing)"
+            echo "- **Drawables:** \`$(ls -1 app/src/main/res/drawable 2>/dev/null | tr '\n' ' ')\`"
+            echo "- **Fonts:** \`$(ls -1 app/src/main/res/font 2>/dev/null | tr '\n' ' ')\`"
+            echo "- **SDK Platforms:** \`$(ls -1 "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms" 2>/dev/null | tr '\n' ' ')\`"
+            echo "- **SDK Build Tools:** \`$(ls -1 "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" 2>/dev/null | tr '\n' ' ')\`"
+            echo ""
+            if [ -f /tmp/gradle-build.log ]; then
+              echo "### Key error lines"
+              echo '```text'
+              grep -nE 'FAILURE:|What went wrong|^e: |ERROR:|Exception:|Could not|Execution failed|Unresolved reference|AAPT:|missing|OutOfMemory' /tmp/gradle-build.log | head -n 60 || true
+              echo '```'
+              echo ""
+              echo "### Last 60 lines of Gradle log"
+              echo '```text'
+              tail -n 60 /tmp/gradle-build.log || true
+              echo '```'
+            else
+              echo "No Gradle log found at /tmp/gradle-build.log."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Validate APK and SHA-256 checksum
         id: validate
