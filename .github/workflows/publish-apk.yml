@@ -56,7 +56,99 @@ jobs:
 
       - name: Set up Android SDK (when APK was omitted by GitHub Sync)
         if: steps.check_apk.outputs.ready != 'true'
-        uses: android-actions/setup-android@v3
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+            for candidate in "/usr/local/lib/android/sdk" "$HOME/Android/Sdk" "/opt/android/sdk"; do
+              if [ -d "$candidate" ]; then
+                SDK_ROOT="$candidate"
+                break
+              fi
+            done
+          fi
+          if [ -z "$SDK_ROOT" ]; then
+            SDK_ROOT="$HOME/Android/Sdk"
+            mkdir -p "$SDK_ROOT"
+          fi
+
+          echo "Using Android SDK root: $SDK_ROOT"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          SDKMANAGER=""
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          else
+            FOUND_SM="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
+            if [ -n "$FOUND_SM" ] && [ -x "$FOUND_SM" ]; then
+              SDKMANAGER="$FOUND_SM"
+            elif command -v sdkmanager >/dev/null 2>&1; then
+              SDKMANAGER="$(command -v sdkmanager)"
+            fi
+          fi
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found; installing official Android command-line tools..."
+            TMP_ZIP="$(mktemp /tmp/cmdline-tools.XXXXXX.zip)"
+            TMP_DIR="$(mktemp -d /tmp/cmdline-tools.XXXXXX)"
+            CMDTOOLS_URL="$(curl -fsSL https://dl.google.com/android/repository/repository2-1.xml \
+              | grep -oE 'commandlinetools-linux-[0-9]+_latest\.zip' \
+              | head -n 1 || true)"
+            if [ -z "$CMDTOOLS_URL" ]; then
+              CMDTOOLS_URL="commandlinetools-linux-11076708_latest.zip"
+            fi
+            curl -fsSL "https://dl.google.com/android/repository/${CMDTOOLS_URL}" -o "$TMP_ZIP"
+            unzip -qo "$TMP_ZIP" -d "$TMP_DIR"
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            rm -rf "$SDK_ROOT/cmdline-tools/latest"
+            mv "$TMP_DIR/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            rm -rf "$TMP_ZIP" "$TMP_DIR"
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            chmod +x "$SDKMANAGER"
+          fi
+
+          echo "Using sdkmanager: $SDKMANAGER"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --version || true
+
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+
+          # Accept SDK licenses safely (avoid SIGPIPE failing under pipefail)
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+
+          # Ensure required platform-tools, build-tools 37.0.0, and API 37.0 platform are installed
+          if [ ! -d "$SDK_ROOT/platform-tools" ]; then
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" || true
+          fi
+
+          if [ ! -d "$SDK_ROOT/build-tools/37.0.0" ]; then
+            echo "Installing build-tools;37.0.0..."
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "build-tools;37.0.0" || true
+          fi
+
+          if ! ls -d "$SDK_ROOT"/platforms/android-37* >/dev/null 2>&1; then
+            PLATFORM_PKG="$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null \
+              | awk '{print $1}' \
+              | grep -E '^platforms;android-37(\.0)?$' \
+              | head -n 1 || true)"
+            if [ -z "$PLATFORM_PKG" ]; then
+              PLATFORM_PKG="platforms;android-37.0"
+            fi
+            echo "Installing $PLATFORM_PKG..."
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "$PLATFORM_PKG" \
+              || "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37" \
+              || echo "::warning::Could not pre-install API 37 platform via sdkmanager; Gradle will attempt automatic download."
+          fi
+
+          echo "Installed platforms:"
+          ls -1 "$SDK_ROOT/platforms" 2>/dev/null || true
+          echo "Installed build-tools:"
+          ls -1 "$SDK_ROOT/build-tools" 2>/dev/null || true
 
       - name: Set up Gradle 9.3.1 (when wrapper jar is missing)
         if: steps.check_apk.outputs.ready != 'true'
@@ -73,7 +165,7 @@ jobs:
           # Restore the project debug keystore if synced, otherwise generate a runner-only debug keystore
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
+              tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
             else
               keytool -genkeypair -v \
                 -keystore debug.keystore \
@@ -87,13 +179,16 @@ jobs:
             fi
           fi
 
-          # Accept SDK licenses so Gradle can resolve compileSdk 37 automatically
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+          fi
 
           if [ -x ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
-            ./gradlew :app:assembleDebug --no-daemon
+            echo "Building with project Gradle wrapper..."
+            ./gradlew :app:assembleDebug --no-daemon --stacktrace
           else
-            gradle :app:assembleDebug --no-daemon
+            echo "Wrapper jar missing; building with installed Gradle 9.3.1..."
+            gradle :app:assembleDebug --no-daemon --stacktrace
           fi
 
           BUILT_APK="app/build/outputs/apk/debug/app-debug.apk"
